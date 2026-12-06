@@ -320,6 +320,7 @@ canvas.dragging { cursor:grabbing; }
     <section id="binFeatures">
       <h2>Features</h2>
       <label class="check"><input type="checkbox" id="ultra"> Ultra Light (1.0&nbsp;mm walls &amp; floor)</label>
+      <label class="check" id="hollowRow" hidden style="margin-left:24px"><input type="checkbox" id="hollow" checked> Hollow base (needs scoop off, no magnets/screws)</label>
       <label class="check"><input type="checkbox" id="lip" checked> Stacking lip</label>
       <label class="check"><input type="checkbox" id="scoop" checked> Finger scoop</label>
       <div id="scoopOpts" style="margin-left:24px; margin-top:2px; margin-bottom:8px">
@@ -429,7 +430,7 @@ var DEFAULTS = {
   gx: 2, gy: 1, gz: 6, dx: 2, dy: 1,
   comp_layout: "grid", num_rows: 2, row_divs: [2, 1], num_cols: 2, col_divs: [2, 1],
   lip: true, scoop: true, label: false, mag: false, screw: false,
-  halfX: false, halfY: false, ultra: false,
+  halfX: false, halfY: false, ultra: false, hollow: true,
   wall: 1.2, floorT: 1.4, scoopR: 6, labelD: 12, labelW: 0, fillet: 0.8
 };
 
@@ -1373,6 +1374,42 @@ function* plateSteps(p, seg) {
 }
 
 /* =====================================================================
+   Hollow base (Ultra Light)
+   Under a hollow cell the foot is a 1.0 mm floor plate plus a thin shell that
+   follows the foot profile, open upward into the compartment.  A cell is only
+   hollowed when its pocket lies inside ONE compartment (otherwise a divider
+   would hang over the void) and clear of that compartment's finger scoop.
+   Magnets/screws keep solid feet.  Mirrors hollow_base in gridfinity_bin.scad.
+   ===================================================================== */
+function hollowFloor(P) { return Math.max(P.floorT, CH_LOWER); }
+
+function hollowCells(P, d, cellX, cellY, cellSX, cellSY) {
+  var F0 = hollowFloor(P);
+  var on = P.ultra && P.hollow !== false && !P.mag && !P.screw &&
+           F0 <= CH_LOWER + H_MID - 0.3;
+  var res = [], i, j, k;
+  for (i = 0; i < cellX.length; i++) {
+    res.push([]);
+    for (j = 0; j < cellY.length; j++) {
+      var ok = false;
+      var hx = (cellSX[i] - GAP - 2 * P.wall) / 2, hy = (cellSY[j] - GAP - 2 * P.wall) / 2;
+      if (on && hx > 0.5 && hy > 0.5) {
+        for (k = 0; k < d.cells.length && !ok; k++) {
+          var c = d.cells[k], t = 1e-3;
+          if (cellX[i] - hx < c.cx - c.cw / 2 - t || cellX[i] + hx > c.cx + c.cw / 2 + t ||
+              cellY[j] - hy < c.cy - c.cd / 2 - t || cellY[j] + hy > c.cy + c.cd / 2 + t) continue;
+          var rs = P.scoop ? Math.max(0, Math.min(P.scoopR, c.cd - 2 * c.fillet, d.depth)) : 0;
+          if (rs > 0 && cellY[j] - hy < c.cy - c.cd / 2 + rs + 0.5) continue;   // ramp sits here
+          ok = true;
+        }
+      }
+      res[i].push(ok);
+    }
+  }
+  return res;
+}
+
+/* =====================================================================
    The bin
    ===================================================================== */
 /* The two builders are generators: they yield a 0..1 fraction at points where
@@ -1406,6 +1443,8 @@ function* binSteps(P, seg) {
   var slabHole = P.screw;                       // screws continue into the slab
 
   /* ---- 1. feet ---- */
+  var hollow = hollowCells(P, d, cellX, cellY, cellSX, cellSY);
+  var F0 = hollowFloor(P), pocketTops = [];
   function footLevelsFor(sx, sy) {
     var top = [sx - GAP, sy - GAP];
     var mid = [top[0] - 2 * CH_UPPER, top[1] - 2 * CH_UPPER];
@@ -1422,6 +1461,28 @@ function* binSteps(P, seg) {
 
   for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
     var ox = cellX[i], oy = cellY[j];
+    if (hollow[i][j]) {
+      var tp = cellSX[i] - GAP, tq = cellSY[j] - GAP, w = P.wall;
+      var mp = tp - 2 * CH_UPPER, mq = tq - 2 * CH_UPPER;
+      var bp = mp - 2 * CH_LOWER, bq = mq - 2 * CH_LOWER;
+      var zMid = CH_LOWER + H_MID;
+      function L(sx, sy, r, z) { return { loop: offsetLoop(rrLoop(sx, sy, r, nc), ox, oy), z: z }; }
+      var plate = [L(bp, bq, R_BOT, 0), L(mp, mq, R_MID, CH_LOWER)];
+      if (F0 > CH_LOWER + 1e-6) plate.push(L(mp, mq, R_MID, F0));
+      addSolid(m, plate, [], []);                               // 1 mm floor, full footprint
+      var outer = [L(mp, mq, R_MID, F0), L(mp, mq, R_MID, zMid), L(tp, tq, R_TOP, BASE_H)];
+      var inner = [L(mp - 2 * w, mq - 2 * w, Math.max(0, R_MID - w), F0),
+                   L(mp - 2 * w, mq - 2 * w, Math.max(0, R_MID - w), zMid),
+                   L(tp - 2 * w, tq - 2 * w, Math.max(0, R_TOP - w), BASE_H)];
+      for (var q = 0; q + 1 < outer.length; q++)
+        addBand(m, outer[q].loop, outer[q].z, outer[q + 1].loop, outer[q + 1].z, false);
+      addHoleWalls(m, inner);                                   // shell inside, faces the void
+      addCap(m, outer[0].loop, [inner[0].loop], F0, false);     // shell bottom (cancels plate top)
+      addCap(m, outer[2].loop, [inner[2].loop], BASE_H, true);  // shell rim under the slab
+      pocketTops.push(inner[2].loop);
+      yield ++sliced / slices;
+      continue;
+    }
     var footLevels = footLevelsFor(cellSX[i], cellSY[j]);
     var lv = footLevels.map(function (L) {
       return { loop: offsetLoop(L.loop, ox, oy), z: L.z };
@@ -1467,8 +1528,12 @@ function* binSteps(P, seg) {
       addCap(m, circleLoop(sx, sy, SCREW_R, nh), [], SCREW_H, false);
     }
   }
+  // hollow cells open the slab so the pocket joins the compartment above
+  pocketTops.forEach(function (pl) {
+    addHoleWalls(m, [{ loop: pl, z: BASE_H }, { loop: pl, z: d.FLOOR }]);
+  });
   addSolid(m, [{ loop: OUT, z: BASE_H }, { loop: OUT, z: d.FLOOR }],
-           slabBottomHoles, []);
+           slabBottomHoles.concat(pocketTops), pocketTops);
   yield ++sliced / slices;
 
   /* ---- 3. walls + dividers ---- */
@@ -2008,7 +2073,7 @@ var P = Object.assign({}, DEFAULTS, {
   bedX: 250, bedY: 220, plateGap: 0, plateConnectors: true
 });
 var FLOATS = ["wall","floorT","scoopR","labelD","labelW","fillet","plateBase","plateR","bedX","bedY","plateGap"];
-var BOOLS = ["lip","scoop","label","mag","screw","halfX","halfY","ultra","plateConnectors"];
+var BOOLS = ["lip","scoop","label","mag","screw","halfX","halfY","ultra","hollow","plateConnectors"];
 var SLIDERS = [
   { id: "gx", num: "gx_num", refit: true },
   { id: "gy", num: "gy_num", refit: true },
@@ -2047,6 +2112,7 @@ var DEFAULT_SETTINGS = {
   halfX: false,
   halfY: false,
   ultra: false,
+  hollow: true,
   wall: 1.2,
   floorT: 1.4,
   fillet: 0.8,
@@ -2224,6 +2290,7 @@ function serializeSettings() {
     halfX: document.getElementById("halfX") ? !!document.getElementById("halfX").checked : false,
     halfY: document.getElementById("halfY") ? !!document.getElementById("halfY").checked : false,
     ultra: document.getElementById("ultra") ? !!document.getElementById("ultra").checked : false,
+    hollow: document.getElementById("hollow") ? !!document.getElementById("hollow").checked : true,
     wall: parseFloat(document.getElementById("wall") ? document.getElementById("wall").value : 1.2),
     floorT: parseFloat(document.getElementById("floorT") ? document.getElementById("floorT").value : 1.4),
     fillet: parseFloat(document.getElementById("fillet") ? document.getElementById("fillet").value : 0.8),
@@ -2395,8 +2462,8 @@ function readControls() {
     document.getElementById("compRowOpts").hidden = !layoutRows;
     document.getElementById("compColOpts").hidden = !layoutCols;
 
-    P.gx = getVal("gx", "gx_num");
-    P.gy = getVal("gy", "gy_num");
+    P.gx = Math.max(1, Math.round(getVal("gx", "gx_num")));   // whole cells; halves via the checkboxes
+    P.gy = Math.max(1, Math.round(getVal("gy", "gy_num")));
     P.gz = getVal("gz", "gz_num");
     P.dx = getVal("dx", "dx_num");
     P.dy = getVal("dy", "dy_num");
@@ -2511,6 +2578,8 @@ function readControls() {
     var el = document.getElementById(k);
     if (el) P[k] = el.checked;
   });
+  var hr = document.getElementById("hollowRow");
+  if (hr) hr.hidden = !P.ultra;
 }
 
 var fmt = function (n) { return (Math.round(n * 100) / 100).toString(); };
@@ -2594,6 +2663,7 @@ function command() {
   }
   push("stacking_lip", P.lip); push("scoop", P.scoop); push("label_tab", P.label);
   push("magnet_holes", P.mag); push("screw_holes", P.screw);
+  if (P.ultra && P.hollow) push("hollow_base", true);
   if (P.scoop && P.scoopR !== DEFAULTS.scoopR) push("scoop_radius", P.scoopR);
   if (P.label) {
     if (P.labelD !== DEFAULTS.labelD) push("label_depth", P.labelD);
@@ -2682,9 +2752,18 @@ SLIDERS.forEach(function (s) {
 });
 
 // Ultra Light preset: thin walls and floor; unticking restores the defaults
+var preUltra = null;
 document.getElementById("ultra").addEventListener("change", function () {
-  document.getElementById("wall").value = this.checked ? 1.0 : DEFAULTS.wall;
-  document.getElementById("floorT").value = this.checked ? 1.0 : DEFAULTS.floorT;
+  var w = document.getElementById("wall"), f = document.getElementById("floorT"),
+      sc = document.getElementById("scoop");
+  if (this.checked) {
+    preUltra = { wall: w.value, floorT: f.value, scoop: sc.checked };
+    w.value = 1.0; f.value = 1.0; sc.checked = false;      // the scoop would keep the front feet solid
+  } else {
+    w.value = preUltra ? preUltra.wall : DEFAULTS.wall;
+    f.value = preUltra ? preUltra.floorT : DEFAULTS.floorT;
+    if (preUltra) sc.checked = preUltra.scoop;
+  }
 });
 
 FLOATS.concat(BOOLS).forEach(function (k) {

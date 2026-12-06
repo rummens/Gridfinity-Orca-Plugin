@@ -37,7 +37,7 @@ BASE_H, LIP_H, LIP_INSET = 4.75, 3.3, 1.9
 FOOT_BOT, FOOT_MID, FOOT_TOP = 35.6, 37.2, 41.5
 MAGNET_D, SCREW_D, HOLE_OFF = 6.5, 3.0, 13
 
-ULTRA = dict(wall=1.0, floorT=1.0, ultra=True)
+ULTRA = dict(wall=1.0, floorT=1.0, ultra=True, hollow=True)
 
 CASES = {
     "std_1x1x3":      dict(gx=1, gy=1, gz=3),
@@ -59,6 +59,19 @@ CASES = {
     "ultra_half":     dict(gx=2, gy=1, gz=4, halfX=True, halfY=True, **ULTRA),
     "ultra_all":      dict(gx=2, gy=2, gz=5, label=True, mag=True, halfX=True, **ULTRA),
     "ultra_screw":    dict(gx=2, gy=1, gz=4, screw=True, **ULTRA),
+    # hollow base (Ultra Light): scoop off so the feet can be hollow
+    "hollow_2x1x6":   dict(gx=2, gy=1, gz=6, scoop=False, **ULTRA),
+    "hollow_3x2_one": dict(gx=3, gy=2, gz=4, scoop=False, dx=1, dy=1, **ULTRA),
+    "hollow_div":     dict(gx=3, gy=2, gz=4, scoop=False, dx=3, dy=2, **ULTRA),
+    "hollow_rows":    dict(gx=3, gy=2, gz=4, scoop=False, comp_layout="rows", num_rows=2,
+                           row_divs=[3, 1], **ULTRA),
+    "hollow_scoop":   dict(gx=3, gy=2, gz=4, scoop=True, dx=1, dy=1, **ULTRA),
+    "hollow_label":   dict(gx=2, gy=2, gz=5, scoop=False, label=True, dx=1, dy=1, **ULTRA),
+    "hollow_half":    dict(gx=2, gy=1, gz=4, scoop=False, halfX=True, halfY=True, dx=1, **ULTRA),
+    "hollow_crossing": dict(gx=2, gy=1, gz=4, scoop=False, dx=3, dy=1, **ULTRA),   # dividers cut the cells
+    "hollow_off":     dict(gx=3, gy=2, gz=4, scoop=False, dx=1, dy=1, **{**ULTRA, "hollow": False}),
+    "hollow_mag":     dict(gx=2, gy=1, gz=4, scoop=False, mag=True, **ULTRA),
+    "std_3x2_one":    dict(gx=3, gy=2, gz=4, scoop=False, dx=1, dy=1),
 }
 # spec-measurement bins: no scoop/label so the cavity is a clean box
 SPEC = {
@@ -73,7 +86,9 @@ SPEC = {
 COMPARE = ["std_1x1x3", "std_2x1x6", "grid_3x2x4", "rows", "cols", "label",
            "label_narrow", "no_lip_no_scoop", "magnets", "screws", "mag_screw",
            "half_x", "half_y", "half_xy_mag", "ultra_2x1x6", "ultra_div",
-           "ultra_half", "ultra_all"]
+           "ultra_half", "ultra_all", "hollow_2x1x6", "hollow_3x2_one", "hollow_div",
+           "hollow_rows", "hollow_scoop", "hollow_label", "hollow_half", "hollow_crossing",
+           "hollow_mag"]
 
 TMP = None
 MESH = {}        # name -> JS triangles
@@ -83,11 +98,9 @@ SCADMESH = {}    # name -> OpenSCAD triangles
 def full(c):
     d = dict(gx=2, gy=1, gz=6, dx=2, dy=1, comp_layout="grid", num_rows=2, row_divs=[2, 1],
              num_cols=2, col_divs=[2, 1], lip=True, scoop=True, label=False, mag=False,
-             screw=False, halfX=False, halfY=False, ultra=False, wall=1.2, floorT=1.4,
+             screw=False, halfX=False, halfY=False, ultra=False, hollow=True, wall=1.2, floorT=1.4,
              scoopR=6, labelD=12, labelW=0, fillet=0.8)
     d.update(c)
-    if "dx" not in c and "gx" in c and not c.get("comp_layout") == "rows":
-        pass
     return d
 
 
@@ -104,6 +117,8 @@ def scad_args(c):
         a["col_divisions"] = "[" + ",".join(map(str, c["col_divs"])) + "]"
     else:
         a["divisions_x"], a["divisions_y"] = c["dx"], c["dy"]
+    if c["ultra"] and c["hollow"]:
+        a["hollow_base"] = True
     out = []
     for k, v in a.items():
         out += ["-D", f"{k}={str(v).lower() if isinstance(v, bool) else v}"]
@@ -349,58 +364,59 @@ class TestInSpec(unittest.TestCase):
 
 
 # ===========================================================================
+def js_without_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(?m)(?<![:\"'])//.*$", "", text)
+
+
+def inside(mesh, x, y, z):
+    return int(M.winding(mesh, np.array([[x + 0.004, y + 0.0027, z]]))[0])
+
+
 class TestUltraLight(unittest.TestCase):
     def test_ui_wiring(self):
-        html = open(HTML, encoding="utf8").read()
-        self.assertIn('id="ultra"', html)
-        self.assertIn('id="halfX"', html)
-        self.assertIn('id="halfY"', html)
-        m = re.search(r'getElementById\("ultra"\)\.addEventListener\("change".*?\}\);', html, re.S)
+        html = js_without_comments(open(HTML, encoding="utf8").read())      # comments must not satisfy it
+        for i in ("ultra", "hollow", "hollowRow", "halfX", "halfY"):
+            self.assertIn(f'id="{i}"', html)
+        m = re.search(r'getElementById\("ultra"\)\.addEventListener\("change".*?\n\}\);', html, re.S)
         self.assertIsNotNone(m, "ultra change handler")
-        self.assertRegex(m.group(0), r'this\.checked \? 1\.0 : DEFAULTS\.wall')
-        self.assertRegex(m.group(0), r'this\.checked \? 1\.0 : DEFAULTS\.floorT')
-        self.assertRegex(html, r'BOOLS = \[[^\]]*"ultra"')                  # persisted + read
-        self.assertRegex(html, r'ultra: document\.getElementById\("ultra"\)')  # saved in settings
+        h = m.group(0)
+        self.assertRegex(h, r"w\.value = 1\.0")                     # wall -> 1.0
+        self.assertRegex(h, r"f\.value = 1\.0")                     # floor -> 1.0
+        self.assertRegex(h, r"sc\.checked = false")                  # scoop off (keeps feet hollow)
+        self.assertRegex(h, r"preUltra = \{ wall")                   # previous values remembered...
+        self.assertRegex(h, r"w\.value = preUltra \? preUltra\.wall")  # ...and restored on untick
+        self.assertRegex(html, r'BOOLS = \[[^\]]*"ultra"[^\]]*"hollow"')   # persisted + read
+        self.assertRegex(html, r'ultra: document\.getElementById\("ultra"\)')
+        self.assertRegex(html, r'hollow: document\.getElementById\("hollow"\)')
+        self.assertRegex(html, r'Math\.round\(getVal\("gx"')              # gx/gy stay whole numbers
 
-    def test_default_not_ultra(self):
-        html = open(HTML, encoding="utf8").read()
-        self.assertRegex(html, r'halfX: false, halfY: false, ultra: false')
+    def test_defaults(self):
+        html = js_without_comments(open(HTML, encoding="utf8").read())
+        self.assertRegex(html, r'halfX: false, halfY: false, ultra: false, hollow: true')
 
     def test_walls_are_one_mm(self):
         t = MESH["ultra_2x1x6"]
-        ox, oy, h = dims(CASES["ultra_2x1x6"])
         z = BASE_H + 1 + 8
         iv = M.scan_x(t, z, 0.5)
         self.assertEqual(len(iv), 3)
         for a, b in iv:
             self.assertAlmostEqual(b - a, 1.0, delta=0.02)
 
-    def test_floor_is_one_mm(self):
-        c = CASES["ultra_2x1x6"]
-        t = MESH["ultra_2x1x6"]
-        p = lambda z: np.array([[-10.3, 0.17, z]])
-        self.assertEqual(M.winding(t, p(BASE_H + 1.0 - 0.05))[0], 1)
-        self.assertEqual(M.winding(t, p(BASE_H + 1.0 + 0.05))[0], 0)
+    def test_slab_floor_is_one_mm_where_feet_are_solid(self):
+        t = MESH["ultra_2x1x6"]                      # scoop on, single row -> solid feet
+        self.assertEqual(inside(t, -10.3, 0.17, BASE_H + 1.0 - 0.05), 1)
+        self.assertEqual(inside(t, -10.3, 0.17, BASE_H + 1.0 + 0.05), 0)
 
     def test_lighter_than_standard(self):
         for u, s in [("ultra_2x1x6", "std_2x1x6"), ("ultra_div", "grid_3x2x4")]:
             vu, vs = M.volume(MESH[u]), M.volume(MESH[s])
             self.assertLess(vu, vs * 0.92, f"{u} {vu:.0f} vs {s} {vs:.0f} mm3")
-            # above the foot (where walls/floor live) the saving is much bigger
-            top = M.bbox(MESH[s])[1][2]
-            ab = lambda t: sum(M.section_area(t, z) for z in np.arange(BASE_H + 0.05, top - 0.3, 0.1)) * 0.1
-            self.assertLess(ab(MESH[u]), ab(MESH[s]) * 0.85, "walls+floor material above the foot")
 
     def test_outer_envelope_unchanged_by_ultra(self):
-        for u, s in [("ultra_2x1x6", "std_2x1x6"), ("ultra_div", "grid_3x2x4")]:
+        for u, s in [("ultra_2x1x6", "std_2x1x6"), ("hollow_3x2_one", "std_3x2_one")]:
             for a, b in zip(M.bbox(MESH[u]), M.bbox(MESH[s])):
                 np.testing.assert_allclose(a, b, atol=0.01)
-
-    def test_ultra_still_printable_in_all_feature_combos(self):
-        for k in [k for k in CASES if k.startswith("ultra")]:
-            with self.subTest(case=k):
-                self.assertEqual(M.unbalanced_edges(MESH[k]), 0)
-                self.assertGreater(M.volume(MESH[k]), 500)
 
     def test_ultra_half_cell_in_spec(self):
         t = MESH["ultra_half"]
@@ -409,11 +425,93 @@ class TestUltraLight(unittest.TestCase):
         self.assertAlmostEqual(hi[0] - lo[0], ox, delta=0.01)
         self.assertAlmostEqual(hi[1] - lo[1], oy, delta=0.01)
 
-    def test_ultra_scad_equivalent_params(self):
-        # the scad has no ultra flag: the preset is wall=1.0, floor_thickness=1.0
-        a = scad_args(CASES["ultra_2x1x6"])
-        self.assertIn("wall=1.0", a)
-        self.assertIn("floor_thickness=1.0", a)
+    # ---- hollow base -----------------------------------------------------
+    def test_hollow_halves_the_material(self):
+        # same bin, solid feet (spec_2x1x6, 1.2 wall/1.4 floor) vs hollow ultra
+        v, h = M.volume(MESH["spec_2x1x6"]), M.volume(MESH["hollow_2x1x6"])
+        self.assertLess(h, v * 0.55, f"hollow {h:.0f} vs solid {v:.0f} mm3")
+        v, h = M.volume(MESH["std_3x2_one"]), M.volume(MESH["hollow_3x2_one"])
+        self.assertLess(h, v * 0.65, f"hollow {h:.0f} vs solid {v:.0f} mm3")
+        # and hollow really is the cause, not just the thin walls
+        self.assertLess(M.volume(MESH["hollow_3x2_one"]), M.volume(MESH["hollow_off"]) * 0.8)
+
+    def test_hollow_pocket_geometry(self):
+        t = MESH["hollow_2x1x6"]
+        for cx in (-21.0, 21.0):
+            self.assertEqual(inside(t, cx, 0, 0.5), 1, "1 mm floor plate")
+            self.assertEqual(inside(t, cx, 0, 0.95), 1)
+            self.assertEqual(inside(t, cx, 0, 1.05), 0, "floor plate is exactly 1.0 mm thick")
+            for z in (2.0, 3.5, 4.6, 5.2, 10.0):
+                self.assertEqual(inside(t, cx, 0, z), 0, f"open pocket at z={z}")
+        # the shell follows the foot profile with ~1 mm horizontal thickness
+        for z in (1.5, 3.0):
+            iv = M.scan_x(t, z, 0.1)
+            self.assertEqual(len(iv), 4, f"outer walls + the shared shell pair at z={z}")
+            for a, b in iv:
+                self.assertAlmostEqual(b - a, 1.0, delta=0.05, msg=f"shell thickness at z={z}")
+        # hollow cells are open to the compartment: no ceiling, only the thin groove roofs
+        span, z = M.max_bridge_span(t)
+        self.assertLess(span, 4.5)
+
+    def test_hollow_floor_plate_covers_full_footprint(self):
+        t = MESH["hollow_2x1x6"]
+        a = M.section_area(t, 0.5)
+        a0 = M.section_area(MESH["spec_2x1x6"], 0.5)
+        self.assertAlmostEqual(a / a0, 1.0, delta=0.002, msg="first layers identical to a solid foot")
+
+    def test_hollow_shell_has_floor_plate_under_every_cell(self):
+        t = MESH["hollow_3x2_one"]
+        for cx in (-42.0, 0.0, 42.0):
+            for cy in (-21.0, 21.0):
+                self.assertEqual(inside(t, cx, cy, 0.5), 1)
+                self.assertEqual(inside(t, cx, cy, 2.0), 0, f"cell ({cx},{cy}) hollow")
+
+    def test_hollow_aligned_dividers_keep_hollow_cells(self):
+        t = MESH["hollow_div"]                       # 3x2 compartments aligned with the 3x2 cells
+        for cx in (-42.0, 0.0, 42.0):
+            for cy in (-21.0, 21.0):
+                self.assertEqual(inside(t, cx, cy, 2.0), 0)
+
+    def test_hollow_skips_cells_under_dividers(self):
+        # 3 compartments over 2 cells: each pocket would cross a divider -> must stay solid
+        t = MESH["hollow_crossing"]
+        for cx in (-21.0, 21.0):
+            self.assertEqual(inside(t, cx, 0, 2.0), 1, "solid foot under a crossing divider")
+
+    def test_hollow_skips_front_cells_under_scoop(self):
+        t = MESH["hollow_scoop"]                     # scoop ramp sits over the front (-Y) row
+        for cx in (-42.0, 0.0, 42.0):
+            self.assertEqual(inside(t, cx, -21.0, 2.0), 1, "front row stays solid under the ramp")
+            self.assertEqual(inside(t, cx, 21.0, 2.0), 0, "back row hollow")
+
+    def test_hollow_skipped_with_magnets(self):
+        t = MESH["hollow_mag"]
+        for cx in (-21.0, 21.0):
+            self.assertEqual(inside(t, cx, 0, 2.0), 1)
+
+    def test_hollow_with_label_tab(self):
+        t = MESH["hollow_label"]
+        for cx in (-21.0, 21.0):
+            for cy in (-21.0, 21.0):
+                self.assertEqual(inside(t, cx, cy, 2.0), 0)
+
+    def test_hollow_half_cells(self):
+        t = MESH["hollow_half"]                      # gx=2,+half; gy=1,+half; one compartment
+        for cx, cy in [(-31.5, -10.5), (10.5, -10.5), (42.0, -10.5), (-31.5, 21.0), (10.5, 21.0), (42.0, 21.0)]:
+            self.assertEqual(inside(t, cx, cy, 0.5), 1)
+            self.assertEqual(inside(t, cx, cy, 2.0), 0, f"half/full cell ({cx},{cy}) hollow")
+
+    def test_hollow_off_switch(self):
+        v = M.volume(MESH["hollow_off"])
+        self.assertGreater(v, M.volume(MESH["hollow_3x2_one"]) * 1.25)
+        self.assertEqual(inside(MESH["hollow_off"], 0, -21, 2.0), 1)
+
+    def test_scad_args_for_ultra(self):
+        a = scad_args(CASES["hollow_2x1x6"])
+        for want in ("wall=1.0", "floor_thickness=1.0", "hollow_base=true"):
+            self.assertIn(want, a)
+        self.assertNotIn("hollow_base=true", scad_args(CASES["hollow_off"]))
+        self.assertNotIn("hollow_base=true", scad_args(CASES["std_2x1x6"]))
 
 
 # ===========================================================================

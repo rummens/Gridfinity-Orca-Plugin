@@ -32,7 +32,7 @@ A parametric 3D generator plugin for **OrcaSlicer** that configures, previews, a
 ### 🚀 Slicer Integration & Experience
 * **Direct Build Plate Injection**: Exports binary STL files and automatically drops them into your active OrcaSlicer plate via single-instance IPC (D-Bus on Linux, `WM_COPYDATA` on Windows).
 * **Interactive 3D WebGL Viewport**: Orbit, zoom, and pan directly within the OrcaSlicer UI with dark/light theme matching and zero external web dependencies.
-* **Ultra Light & Half Cells**: One-click Ultra Light preset (1.0 mm walls and floor to save filament) and optional half-cell (+0.5) extensions on the right/back of a bin. Inspired by HuMa_Meng's [Ultra Light Gridfinity Bins](https://makerworld.com/en/@huma_meng); reimplemented independently, no code taken.
+* **Ultra Light & Half Cells**: One-click Ultra Light preset (1.0 mm walls and floor, scoop off) with a hollow base (1 mm floor plate plus a thin shell under each cell, about half the filament of a standard bin; cells under dividers, scoops, magnets or screws stay solid) and optional half-cell (+0.5) extensions on the right/back of a bin. Inspired by HuMa_Meng's [Ultra Light Gridfinity Bins](https://makerworld.com/en/@huma_meng); reimplemented independently, no code taken.
 * **OpenSCAD Parity**: Matching parametric OpenSCAD script (`gridfinity_bin.scad`) supporting all features including custom `row_divisions` and `col_divisions` array parameters.
 
 ---

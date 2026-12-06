@@ -20,12 +20,13 @@ row_divisions = []; // Custom divisions across X for each row (from -Y front to 
 col_divisions = []; // Custom divisions across Y for each column (from -X left to +X right), e.g. [2, 3]
 
 /* [Features] */
-// Ultra Light: set wall = 1.0 and floor_thickness = 1.0 below (the plugin's checkbox does this).
+// Ultra Light: set wall = 1.0, floor_thickness = 1.0 and hollow_base = true (the plugin's checkbox does this).
 stacking_lip = true;
 scoop        = true;   // finger ramp at the front of each compartment
 label_tab    = false;  // overhanging label ledge at the back
 magnet_holes = false;  // 6x2 mm magnets
 screw_holes  = false;  // M3
+hollow_base  = false;  // Ultra Light: hollow feet (1 mm floor + thin shell), skipped under scoops, dividers, magnets, screws
 
 /* [Advanced] */
 wall            = 1.2;
@@ -126,6 +127,63 @@ module foot(sx = GRID, sy = GRID) {
 // Cell size along an axis of length g units; the last cell may be a half cell.
 function cell_size(g, i) = min(GRID, (g - i) * GRID);
 function cell_pos(g, i)  = (i * GRID + cell_size(g, i) / 2) - g * GRID / 2;
+
+// ---------------------------------------------------------------------------
+// Hollow base (Ultra Light)
+// A grid cell's foot becomes a floor plate plus a thin shell that follows the foot
+// profile and opens upward into the compartment.  Only done for a cell whose pocket
+// lies inside ONE compartment (else a divider would hang over the void) and clear of
+// that compartment's scoop; never with magnets or screws.
+// ---------------------------------------------------------------------------
+HF0 = max(floor_thickness, CH_LOWER);                 // floor plate thickness
+hollow_on = hollow_base && !magnet_holes && !screw_holes && HF0 <= CH_LOWER + H_MID - 0.3;
+
+// [cx, cy, cw, cd] of every compartment, same layout rules as interior()
+function comp_list() =
+    len(row_divisions) > 0 ?
+        [for (j = [0 : len(row_divisions) - 1])
+            let(nr = len(row_divisions), cd = (ID - (nr - 1) * wall) / nr,
+                rc = row_divisions[j], cw = (IW - (rc - 1) * wall) / rc,
+                y0 = -ID / 2 + j * (cd + wall) + cd / 2)
+            for (i = [0 : rc - 1]) [-IW / 2 + i * (cw + wall) + cw / 2, y0, cw, cd]] :
+    len(col_divisions) > 0 ?
+        [for (i = [0 : len(col_divisions) - 1])
+            let(nc = len(col_divisions), cw = (IW - (nc - 1) * wall) / nc,
+                cr = col_divisions[i], cd = (ID - (cr - 1) * wall) / cr,
+                x0 = -IW / 2 + i * (cw + wall) + cw / 2)
+            for (j = [0 : cr - 1]) [x0, -ID / 2 + j * (cd + wall) + cd / 2, cw, cd]] :
+        [for (i = [0 : divisions_x - 1], j = [0 : divisions_y - 1]) [cx(i), cy(j), CW, CD]];
+
+function scoop_reach(c) =
+    scoop ? max(0, min(scoop_radius,
+                       c[3] - 2 * min(inner_fillet, c[2] / 2 - eps, c[3] / 2 - eps),
+                       H_BODY - FLOOR)) : 0;
+
+function cell_hollow(ox, oy, sx, sy) =
+    let(hx = (sx - GAP - 2 * wall) / 2, hy = (sy - GAP - 2 * wall) / 2, t = 1e-3)
+    hollow_on && hx > 0.5 && hy > 0.5 &&
+    len([for (c = comp_list())
+         if (ox - hx >= c[0] - c[2] / 2 - t && ox + hx <= c[0] + c[2] / 2 + t &&
+             oy - hy >= c[1] - c[3] / 2 - t && oy + hy <= c[1] + c[3] / 2 + t &&
+             !(scoop_reach(c) > 0 && oy - hy < c[1] - c[3] / 2 + scoop_reach(c) + 0.5)) 1]) > 0;
+
+module pocket(sx, sy) {
+    tx = sx - GAP - 2 * wall;               ty = sy - GAP - 2 * wall;
+    mx = sx - GAP - 2 * CH_UPPER - 2 * wall; my = sy - GAP - 2 * CH_UPPER - 2 * wall;
+    rm = max(0, R_MID - wall);               rt = max(0, R_TOP - wall);
+    prism(mx, my, rm, HF0 - eps, mx, my, rm, CH_LOWER + H_MID);
+    prism(mx, my, rm, CH_LOWER + H_MID, tx, ty, rt, BASE_H);
+    prism(tx, ty, rt, BASE_H - eps, tx, ty, rt, FLOOR + eps);
+}
+
+module hollow_pockets() {
+    if (hollow_on)
+        for (i = [0 : ceil(gx) - 1], j = [0 : ceil(gy) - 1]) {
+            sx = cell_size(gx, i); sy = cell_size(gy, j);
+            ox = cell_pos(gx, i);  oy = cell_pos(gy, j);
+            if (cell_hollow(ox, oy, sx, sy)) translate([ox, oy, 0]) pocket(sx, sy);
+        }
+}
 
 module bin_solid() {
     for (i = [0 : ceil(gx) - 1], j = [0 : ceil(gy) - 1])
@@ -335,6 +393,7 @@ module gridfinity_bin() {
         interior();
         if (stacking_lip) lip_cavity();
         base_holes();
+        hollow_pockets();
     }
 }
 
