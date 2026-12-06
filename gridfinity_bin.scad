@@ -9,8 +9,8 @@
 // base of the bin stacked on top, so the stacking pitch stays 7 mm.
 
 /* [Size] */
-gx = 2;             // [1:1:8] grid units in X (42 mm each)
-gy = 1;             // [1:1:8] grid units in Y
+gx = 2;             // [1:0.5:8] grid units in X (42 mm each; .5 = half cell on the right)
+gy = 1;             // [1:0.5:8] grid units in Y (.5 = half cell at the back)
 gz = 6;             // [1:1:20] height units (7 mm each)
 
 /* [Compartments] */
@@ -20,6 +20,7 @@ row_divisions = []; // Custom divisions across X for each row (from -Y front to 
 col_divisions = []; // Custom divisions across Y for each column (from -X left to +X right), e.g. [2, 3]
 
 /* [Features] */
+// Ultra Light: set wall = 1.0 and floor_thickness = 1.0 below (the plugin's checkbox does this).
 stacking_lip = true;
 scoop        = true;   // finger ramp at the front of each compartment
 label_tab    = false;  // overhanging label ledge at the back
@@ -109,19 +110,27 @@ module prism(sx1, sy1, r1, z1, sx2, sy2, r2, z2) {
 // ---------------------------------------------------------------------------
 
 // One grid unit's stacking foot, centred on the origin.
-module foot() {
-    prism(FOOT_BOT, FOOT_BOT, R_BOT, 0,
-          FOOT_MID, FOOT_MID, R_MID, CH_LOWER);
-    prism(FOOT_MID, FOOT_MID, R_MID, CH_LOWER,
-          FOOT_MID, FOOT_MID, R_MID, CH_LOWER + H_MID);
-    prism(FOOT_MID, FOOT_MID, R_MID, CH_LOWER + H_MID,
-          FOOT_TOP, FOOT_TOP, R_TOP, BASE_H);
+// sx, sy = cell size (42 for a full cell, 21 for a half cell).
+module foot(sx = GRID, sy = GRID) {
+    tx = sx - GAP;       ty = sy - GAP;
+    mx = tx - 2 * CH_UPPER; my = ty - 2 * CH_UPPER;
+    bx = mx - 2 * CH_LOWER; by = my - 2 * CH_LOWER;
+    prism(bx, by, R_BOT, 0,
+          mx, my, R_MID, CH_LOWER);
+    prism(mx, my, R_MID, CH_LOWER,
+          mx, my, R_MID, CH_LOWER + H_MID);
+    prism(mx, my, R_MID, CH_LOWER + H_MID,
+          tx, ty, R_TOP, BASE_H);
 }
 
+// Cell size along an axis of length g units; the last cell may be a half cell.
+function cell_size(g, i) = min(GRID, (g - i) * GRID);
+function cell_pos(g, i)  = (i * GRID + cell_size(g, i) / 2) - g * GRID / 2;
+
 module bin_solid() {
-    for (i = [0 : gx - 1], j = [0 : gy - 1])
-        translate([(i - (gx - 1) / 2) * GRID,
-                   (j - (gy - 1) / 2) * GRID, 0]) foot();
+    for (i = [0 : ceil(gx) - 1], j = [0 : ceil(gy) - 1])
+        translate([cell_pos(gx, i), cell_pos(gy, j), 0])
+            foot(cell_size(gx, i), cell_size(gy, j));
 
     prism(OX, OY, R_TOP, BASE_H, OX, OY, R_TOP, H_BODY);
 
@@ -308,10 +317,11 @@ module interior() {
 }
 
 module base_holes() {
-    for (i = [0 : gx - 1], j = [0 : gy - 1],
+    // full cells only: the hole pattern does not fit a half cell
+    for (i = [0 : floor(gx) - 1], j = [0 : floor(gy) - 1],
          sx = [-1, 1], sy = [-1, 1])
-        translate([(i - (gx - 1) / 2) * GRID + sx * HOLE_OFF,
-                   (j - (gy - 1) / 2) * GRID + sy * HOLE_OFF, -eps]) {
+        translate([cell_pos(gx, i) + sx * HOLE_OFF,
+                   cell_pos(gy, j) + sy * HOLE_OFF, -eps]) {
             if (magnet_holes) cylinder(d = MAGNET_D, h = MAGNET_H + eps);
             if (screw_holes)  cylinder(d = SCREW_D,  h = SCREW_H + eps);
         }

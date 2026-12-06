@@ -32,6 +32,7 @@ A parametric 3D generator plugin for **OrcaSlicer** that configures, previews, a
 ### 🚀 Slicer Integration & Experience
 * **Direct Build Plate Injection**: Exports binary STL files and automatically drops them into your active OrcaSlicer plate via single-instance IPC (D-Bus on Linux, `WM_COPYDATA` on Windows).
 * **Interactive 3D WebGL Viewport**: Orbit, zoom, and pan directly within the OrcaSlicer UI with dark/light theme matching and zero external web dependencies.
+* **Ultra Light & Half Cells**: One-click Ultra Light preset (1.0 mm walls and floor to save filament) and optional half-cell (+0.5) extensions on the right/back of a bin. Inspired by HuMa_Meng's [Ultra Light Gridfinity Bins](https://makerworld.com/en/@huma_meng); reimplemented independently, no code taken.
 * **OpenSCAD Parity**: Matching parametric OpenSCAD script (`gridfinity_bin.scad`) supporting all features including custom `row_divisions` and `col_divisions` array parameters.
 
 ---
@@ -119,3 +120,11 @@ python3 build_orca_plugin.py --install
 * [GridFlock](https://github.com/jkonrad/gridflock) segmentation planning and puzzle connector profiles by Jonas Konrad.
 * [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) plugin architecture and slicing engine.
 * [OpenSCAD](https://openscad.org/) parametric CAD framework.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests -v    # needs python3, numpy, scipy, node (~2 min)
+```
+
+`tests/test_bins.py` builds bins with the plugin's own geometry code and checks that they are printable (watertight, flat first layer, no >45° overhangs, flat roofs ≤ 7 mm, wall thickness), in spec (42/7 mm grid, foot profile, lip, compartments, magnet/screw holes, half cells), Ultra Light (preset wiring, 1.0 mm walls/floor, less material), and match `gridfinity_bin.scad` rendered by OpenSCAD (skipped if `openscad` is not installed).

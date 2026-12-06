@@ -985,6 +985,8 @@ canvas.dragging { cursor:grabbing; }
         <input type="range" id="gy" min="1" max="12" step="1" value="1">
         <input type="number" id="gy_num" min="1" max="50" step="1" value="1">
       </div>
+      <label class="check"><input type="checkbox" id="halfX"> Add half cell on right (+0.5 width)</label>
+      <label class="check"><input type="checkbox" id="halfY"> Add half cell at back (+0.5 depth)</label>
       <div class="row" id="row_gz">
         <label for="gz">Height</label>
         <input type="range" id="gz" min="1" max="20" step="1" value="6">
@@ -1104,6 +1106,7 @@ canvas.dragging { cursor:grabbing; }
 
     <section id="binFeatures">
       <h2>Features</h2>
+      <label class="check"><input type="checkbox" id="ultra"> Ultra Light (1.0&nbsp;mm walls &amp; floor)</label>
       <label class="check"><input type="checkbox" id="lip" checked> Stacking lip</label>
       <label class="check"><input type="checkbox" id="scoop" checked> Finger scoop</label>
       <div id="scoopOpts" style="margin-left:24px; margin-top:2px; margin-bottom:8px">
@@ -1213,12 +1216,13 @@ var DEFAULTS = {
   gx: 2, gy: 1, gz: 6, dx: 2, dy: 1,
   comp_layout: "grid", num_rows: 2, row_divs: [2, 1], num_cols: 2, col_divs: [2, 1],
   lip: true, scoop: true, label: false, mag: false, screw: false,
+  halfX: false, halfY: false, ultra: false,
   wall: 1.2, floorT: 1.4, scoopR: 6, labelD: 12, labelW: 0, fillet: 0.8
 };
 
 function derive(p) {
-  var OX = p.gx * GRID - GAP;
-  var OY = p.gy * GRID - GAP;
+  var OX = (p.gx + (p.halfX ? 0.5 : 0)) * GRID - GAP;
+  var OY = (p.gy + (p.halfY ? 0.5 : 0)) * GRID - GAP;
   var H_BODY = p.gz * UNIT_Z;
   var FLOOR = BASE_H + (p.screw ? Math.max(p.floorT, SCREW_H - BASE_H + 0.8)
                                 : p.floorT);
@@ -2166,12 +2170,22 @@ function* binSteps(P, seg) {
   var d = derive(P);
   var m = new Mesh();
   if (!d.valid) return { mesh: m, derived: d };
-  var slices = P.gx * P.gy + 3 + P.dx * P.dy, sliced = 0;
+  var nx = P.gx + (P.halfX ? 1 : 0), ny = P.gy + (P.halfY ? 1 : 0);
+  var slices = nx * ny + 3 + P.dx * P.dy, sliced = 0;
 
   var nc = seg.corner, nh = seg.hole, ni = seg.comp || seg.corner;
   var cellX = [], cellY = [], i, j;
-  for (i = 0; i < P.gx; i++) cellX.push((i - (P.gx - 1) / 2) * GRID);
-  for (j = 0; j < P.gy; j++) cellY.push((j - (P.gy - 1) / 2) * GRID);
+  // cell centres and sizes; an optional half cell (21 mm) closes +X / +Y
+  var cellSX = [], cellSY = [];
+  function layout(n, half, centres, sizes) {
+    var total = (n + (half ? 0.5 : 0)) * GRID, x = -total / 2;
+    for (var k = 0; k < n + (half ? 1 : 0); k++) {
+      var sz = k < n ? GRID : GRID / 2;
+      centres.push(x + sz / 2); sizes.push(sz); x += sz;
+    }
+  }
+  layout(P.gx, P.halfX, cellX, cellSX);
+  layout(P.gy, P.halfY, cellY, cellSY);
 
   var holeR0 = P.mag ? MAGNET_R : SCREW_R;
   var anyHole = P.mag || P.screw;
@@ -2179,22 +2193,28 @@ function* binSteps(P, seg) {
   var slabHole = P.screw;                       // screws continue into the slab
 
   /* ---- 1. feet ---- */
-  var footLevels = [
-    { loop: rrLoop(FOOT_BOT, FOOT_BOT, R_BOT, nc), z: 0 },
-    { loop: rrLoop(FOOT_MID, FOOT_MID, R_MID, nc), z: CH_LOWER },
-    { loop: rrLoop(FOOT_MID, FOOT_MID, R_MID, nc), z: CH_LOWER + H_MID },
-    { loop: rrLoop(FOOT_TOP, FOOT_TOP, R_TOP, nc), z: BASE_H }
-  ];
+  function footLevelsFor(sx, sy) {
+    var top = [sx - GAP, sy - GAP];
+    var mid = [top[0] - 2 * CH_UPPER, top[1] - 2 * CH_UPPER];
+    var bot = [mid[0] - 2 * CH_LOWER, mid[1] - 2 * CH_LOWER];
+    return [
+      { loop: rrLoop(bot[0], bot[1], R_BOT, nc), z: 0 },
+      { loop: rrLoop(mid[0], mid[1], R_MID, nc), z: CH_LOWER },
+      { loop: rrLoop(mid[0], mid[1], R_MID, nc), z: CH_LOWER + H_MID },
+      { loop: rrLoop(top[0], top[1], R_TOP, nc), z: BASE_H }
+    ];
+  }
   var offs = [[-HOLE_OFF, -HOLE_OFF], [HOLE_OFF, -HOLE_OFF],
               [HOLE_OFF, HOLE_OFF], [-HOLE_OFF, HOLE_OFF]];
 
-  for (i = 0; i < P.gx; i++) for (j = 0; j < P.gy; j++) {
+  for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) {
     var ox = cellX[i], oy = cellY[j];
+    var footLevels = footLevelsFor(cellSX[i], cellSY[j]);
     var lv = footLevels.map(function (L) {
       return { loop: offsetLoop(L.loop, ox, oy), z: L.z };
     });
     var bottomHoles = [], topHoles = [];
-    if (footHole) {
+    if (footHole && cellSX[i] === GRID && cellSY[j] === GRID) {
       for (var h = 0; h < 4; h++) {
         var hx = ox + offs[h][0], hy = oy + offs[h][1];
         bottomHoles.push(circleLoop(hx, hy, holeR0, nh));
@@ -2223,7 +2243,8 @@ function* binSteps(P, seg) {
   var OUT = rrLoop(d.OX, d.OY, R_TOP, nc);
   var slabBottomHoles = [];
   if (slabHole) {
-    for (i = 0; i < P.gx; i++) for (j = 0; j < P.gy; j++) for (var h2 = 0; h2 < 4; h2++) {
+    for (i = 0; i < nx; i++) for (j = 0; j < ny; j++) for (var h2 = 0; h2 < 4; h2++) {
+      if (cellSX[i] !== GRID || cellSY[j] !== GRID) continue;
       var sx = cellX[i] + offs[h2][0], sy = cellY[j] + offs[h2][1];
       slabBottomHoles.push(circleLoop(sx, sy, SCREW_R, nh));
       addHoleWalls(m, [
@@ -2774,7 +2795,7 @@ var P = Object.assign({}, DEFAULTS, {
   bedX: 250, bedY: 220, plateGap: 0, plateConnectors: true
 });
 var FLOATS = ["wall","floorT","scoopR","labelD","labelW","fillet","plateBase","plateR","bedX","bedY","plateGap"];
-var BOOLS = ["lip","scoop","label","mag","screw","plateConnectors"];
+var BOOLS = ["lip","scoop","label","mag","screw","halfX","halfY","ultra","plateConnectors"];
 var SLIDERS = [
   { id: "gx", num: "gx_num", refit: true },
   { id: "gy", num: "gy_num", refit: true },
@@ -2810,6 +2831,9 @@ var DEFAULT_SETTINGS = {
   labelW: 0,
   mag: false,
   screw: false,
+  halfX: false,
+  halfY: false,
+  ultra: false,
   wall: 1.2,
   floorT: 1.4,
   fillet: 0.8,
@@ -2984,6 +3008,9 @@ function serializeSettings() {
     labelW: getVal("labelW", "labelW_num", 500, 0),
     mag: document.getElementById("mag") ? !!document.getElementById("mag").checked : false,
     screw: document.getElementById("screw") ? !!document.getElementById("screw").checked : false,
+    halfX: document.getElementById("halfX") ? !!document.getElementById("halfX").checked : false,
+    halfY: document.getElementById("halfY") ? !!document.getElementById("halfY").checked : false,
+    ultra: document.getElementById("ultra") ? !!document.getElementById("ultra").checked : false,
     wall: parseFloat(document.getElementById("wall") ? document.getElementById("wall").value : 1.2),
     floorT: parseFloat(document.getElementById("floorT") ? document.getElementById("floorT").value : 1.4),
     fillet: parseFloat(document.getElementById("fillet") ? document.getElementById("fillet").value : 0.8),
@@ -3344,7 +3371,7 @@ function updatePlateReadout() {
 function command() {
   var args = [];
   function push(k, v) { args.push("-D " + k + "=" + v); }
-  push("gx", P.gx); push("gy", P.gy); push("gz", P.gz);
+  push("gx", P.gx + (P.halfX ? 0.5 : 0)); push("gy", P.gy + (P.halfY ? 0.5 : 0)); push("gz", P.gz);
   if (P.comp_layout === "rows") {
     push("row_divisions", "'[" + (P.row_divs || []).join(",") + "]'");
   } else if (P.comp_layout === "cols") {
@@ -3383,7 +3410,7 @@ function stem() {
   } else if (P.dx * P.dy > 1) {
     compSuffix = "_" + P.dx + "x" + P.dy;
   }
-  return "gridfinity_" + P.gx + "x" + P.gy + "x" + P.gz + compSuffix;
+  return "gridfinity_" + (P.gx + (P.halfX ? ".5" : "")) + "x" + (P.gy + (P.halfY ? ".5" : "")) + "x" + P.gz + compSuffix + (P.ultra ? "_ultralight" : "");
 }
 
 // Rebuilds are debounced: readouts stay instant while dragging a slider, and
@@ -3439,6 +3466,12 @@ SLIDERS.forEach(function (s) {
     rangeEl.value = Math.min(rangeEl.max !== "" ? +rangeEl.max : 8, v);
     onChange(s.refit);
   });
+});
+
+// Ultra Light preset: thin walls and floor; unticking restores the defaults
+document.getElementById("ultra").addEventListener("change", function () {
+  document.getElementById("wall").value = this.checked ? 1.0 : DEFAULTS.wall;
+  document.getElementById("floorT").value = this.checked ? 1.0 : DEFAULTS.floorT;
 });
 
 FLOATS.concat(BOOLS).forEach(function (k) {
